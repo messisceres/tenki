@@ -102,7 +102,7 @@ footer a{color:inherit}
 </dialog>
 <main class="in">
   <section>
-    <div class="head"><h2>日ごと</h2><div class="seg" role="group" aria-label="小さい数字の意味"><button id="cmpDay">前日比</button><button id="cmpNml">平年比</button><button id="cmpLy">去年比</button></div><button class="link" id="more"></button></div>
+    <div class="head"><h2>日ごと</h2><div class="seg" role="group" aria-label="小さい数字の意味"><button id="cmpDay">前日比</button><button id="cmpLy">去年比</button><button id="cmpNml">平年比</button></div><button class="link" id="more"></button></div>
     <div id="days"></div>
   </section>
   <section>
@@ -118,7 +118,7 @@ footer a{color:inherit}
 {
 // ---- 設定（ここを変えると表示日数などが変わります） ----
 const PAST = 7, PAST_SHORT = 2, FUTURE = 8, STALE_MIN = 10, NEAR_KM = 40;
-const DEFAULT = {name:'東京', lat:35.69, lon:139.75};
+const DEFAULT = {name:'東京', lat:35.69, lon:139.75, pref:'東京都'};
 const JMA = 'https://www.jma.go.jp/bosai/';
 
 const $ = id => document.getElementById(id);
@@ -215,16 +215,24 @@ async function resolve(p, elev){
   if (muni) {
     const m = String(muni).padStart(5, '0'), list = Object.keys(area.class20s).filter(k => k.slice(0, 2) === m.slice(0, 2) && k.slice(0, 5) <= m).sort();
     const top = list.at(-1)?.slice(0, 5), c20 = list.find(k => k.slice(0, 5) === top);   // 政令市の区は市の予報区へ
-    if (c20) {
-      spot.c10 = area.class15s[area.class20s[c20].parent].parent;
-      const off = area.class10s[spot.c10].parent;
-      spot.areaName = area.class10s[spot.c10].name; spot.office = {'014030':'014100', '460040':'460100'}[off] || off;
-      spot.c10s = Object.keys(area.class10s).filter(k => k.slice(0, 2) === spot.c10.slice(0, 2));
-      spot.weekKm = {};
-      for (const w of week[spot.office] || []) spot.weekKm[w.amedas] = tab[w.amedas] ? Math.round(km(p.lat, p.lon, ...pos(tab[w.amedas]))) : 999;
-    }
-    store.set('spot.' + keyOf(p), spot);
+    if (c20) spot.c10 = area.class15s[area.class20s[c20].parent].parent;
   }
+  const exact = !!spot.c10;
+  if (!exact) {                                                       // 地点判定サービスが使えないときは、最も近い代表地点の予報区で代用
+    const fa = await soft(getJSON(JMA + 'forecast/const/forecast_area.json'));
+    let list = Object.entries(fa || {}).flatMap(([off, v]) => v.flatMap(x => x.amedas.map(id => ({off, c10:x.class10, id})))).filter(x => tab[x.id]);
+    const same = list.filter(x => p.pref && area.offices[x.off]?.name === p.pref); if (same.length) list = same;
+    const d = x => km(p.lat, p.lon, ...pos(tab[x.id]));
+    if (list.length) { spot.c10 = list.reduce((a, b) => d(b) < d(a) ? b : a).c10; spot.guess = true }
+  }
+  if (spot.c10) {
+    const off = area.class10s[spot.c10].parent;
+    spot.areaName = area.class10s[spot.c10].name; spot.office = {'014030':'014100', '460040':'460100'}[off] || off;
+    spot.c10s = Object.keys(area.class10s).filter(k => k.slice(0, 2) === spot.c10.slice(0, 2));
+    spot.weekKm = {};
+    for (const w of week[spot.office] || []) spot.weekKm[w.amedas] = tab[w.amedas] ? Math.round(km(p.lat, p.lon, ...pos(tab[w.amedas]))) : 999;
+  }
+  if (exact) store.set('spot.' + keyOf(p), spot);                     // 代用のときは保存せず、次回また正式に判定する
   return spot;
 }
 // 平年値（1991〜2020年の平均）。観測所と月ごとに一度だけ取得して端末に保存
@@ -432,12 +440,12 @@ function render(){
   if (!sel || sel < shift(t, -PAST) || sel > shift(t, FUTURE - 1)) sel = t;
   const st = jst(fetched);
   $('stamp').textContent = `${st.slice(0, 10) === t ? '' : md(st.slice(0, 10)) + ' '}${st.slice(11, 16)} 取得`;
-  const nm = NML(t), ly = LY(t), row = (w, k) => `<span>${w}</span><b>${r(a[k])}°</b><b>${diff(a[k], b[k], 1)}</b><b>${diff(a[k], nm[k], 1)}</b><b>${diff(a[k], ly[k], 1)}</b>`;
+  const nm = NML(t), ly = LY(t), row = (w, k) => `<span>${w}</span><b>${r(a[k])}°</b><b>${diff(a[k], b[k], 1)}</b><b>${diff(a[k], ly[k], 1)}</b><b>${diff(a[k], nm[k], 1)}</b>`;
   const T = n ? n.t : c?.temperature_2m, oh = data.obs[t]?.h.findLastIndex(x => x && ok(x[0])) ?? -1, x = oh >= 0 ? HOUR(t, oh) : {txt:WMO[c?.weather_code], night:HOUR(t, hr).night};
   const now = [x.txt, ok(n?.hum) && `湿度${n.hum}%`, ok(n?.w) && `風${f1(n.w)}m/s`].filter(Boolean).join('・');
-  $('now').innerHTML = `<div class="cur">${icon(x.txt, 52, x.night)}<b>${f1(T)}°</b><small>${esc(now)}<br>${n ? n.time + ' 観測' : '推定値'}／昨日の${hr}時は ${f1(HOUR(y, hr).t)}°</small></div><div class="cmp"><i></i><small>今日</small><small>昨日比</small><small>平年比</small><small>去年比</small>${row('最高', 'max')}${row('最低', 'min')}</div>`;
+  $('now').innerHTML = `<div class="cur">${icon(x.txt, 52, x.night)}<b>${f1(T)}°</b><small>${esc(now)}<br>${n ? n.time + ' 観測' : '推定値'}／昨日の${hr}時は ${f1(HOUR(y, hr).t)}°</small></div><div class="cmp"><i></i><small>今日</small><small>昨日比</small><small>去年比</small><small>平年比</small>${row('最高', 'max')}${row('最低', 'min')}</div>`;
   const far = [...Array(FUTURE).keys()].some(i => DAY(shift(t, i)).tsub);
-  $('src').innerHTML = s ? `実測：気象庁「${esc(s.stName)}」観測所（${s.stKm ? `約${s.stKm}km` : '1km未満'}）。予報：${s.areaName ? `気象庁「${esc(s.areaName)}」` : 'Open-Meteo'}。過去の天気の言葉は、実測の降水量と日照時間などから判定しています。1時間ごとの予報のうち、降水量と湿度、「補助」の列（実測の欠けた時刻を含む）はOpen-Meteoの計算値、3時間おきの気温の間は補間値です。${far ? '気象庁の代表地点が遠いか発表がない日の気温も、Open-Meteoの値です（※印）。' : ''}` : '';
+  $('src').innerHTML = s ? `実測：気象庁「${esc(s.stName)}」観測所（${s.stKm ? `約${s.stKm}km` : '1km未満'}）。予報：${s.areaName ? `気象庁「${esc(s.areaName)}」${s.guess ? '（国土地理院の地点判定が使えないため、最も近い代表地点の区域で代用中）' : ''}` : 'Open-Meteo'}。過去の天気の言葉は、実測の降水量と日照時間などから判定しています。1時間ごとの予報のうち、降水量と湿度、「補助」の列（実測の欠けた時刻を含む）はOpen-Meteoの計算値、3時間おきの気温の間は補間値です。${far ? '気象庁の代表地点が遠いか発表がない日の気温も、Open-Meteoの値です（※印）。' : ''}` : '';
   drawDays(); drawHours();
 }
 function drawDays(){
@@ -458,10 +466,10 @@ function drawHours(){
   const d = sel, p = shift(d, -1), hs = [...Array(24).keys()], t = today(), hr = hourNow();
   $('ttl').textContent = `${label(d)}の1時間ごと`;
   $('key').innerHTML = `<b class="hi">━</b> ${label(d)}　<b>┅</b> ${label(p)}`;
-  const D1 = DAY(d), L1 = LY(d), refs = [DAY(p), NML(d), L1];
+  const D1 = DAY(d), L1 = LY(d), refs = [DAY(p), L1, NML(d)];
   const line = (w, k) => `<tr><th>${w}</th><td><b>${f1(D1[k])}°</b></td>${refs.map(x => `<td>${f1(x[k])}° <b>${diff(D1[k], x[k], 1)}</b></td>`).join('')}</tr>`;
   const lyd = lyDate(d);
-  $('full').innerHTML = `<table><tr><th></th><td>この日</td><td>前日</td><td>平年</td><td>去年</td></tr>${line('最高', 'max')}${line('最低', 'min')}</table>${ok(L1.mm) ? `去年（${+lyd.slice(0, 4)}年${md(lyd)}）：${L1.txt ? esc(L1.txt) + '、' : ''}降水量${f1(L1.mm)}mm<br>` : ''}${D1.full ? `気象庁の予報文：${esc(D1.full)}` : ''}`;
+  $('full').innerHTML = `<table><tr><th></th><td>この日</td><td>前日</td><td>去年</td><td>平年</td></tr>${line('最高', 'max')}${line('最低', 'min')}</table>${ok(L1.mm) ? `去年（${+lyd.slice(0, 4)}年${md(lyd)}）：${L1.txt ? esc(L1.txt) + '、' : ''}降水量${f1(L1.mm)}mm<br>` : ''}${D1.full ? `気象庁の予報文：${esc(D1.full)}` : ''}`;
   drawChart();
   const row = (n, f) => `<tr><th scope="row">${n}</th>${hs.map(h => `<td${d === t && h === hr ? ' class="on"' : ''}>${f(HOUR(d, h), h)}</td>`).join('')}</tr>`;
   $('hours').innerHTML = `<table><thead><tr><th>時刻</th>${hs.map(h => `<th scope="col"${d === t && h === hr ? ' class="on"' : ''}>${h}時</th>`).join('')}</tr></thead><tbody>${
@@ -511,7 +519,7 @@ $('find').onsubmit = async e => {
     $('hits').innerHTML = hits.length ? hits.map((x, i) => `<button data-i="${i}">${esc(x.name)} <span class="sub">${esc([x.admin1, x.admin2, x.admin3].filter(Boolean).join(' '))}</span></button>`).join('') : '見つかりませんでした。別の書き方（市区町村名や駅名など）でお試しください。';
   } catch { $('hits').textContent = '検索できませんでした。通信状態を確認してください。' }
 };
-$('hits').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const x = hits[b.dataset.i]; $('hits').innerHTML = ''; $('q').value = ''; toggle(false); open({name:x.name, lat:x.latitude, lon:x.longitude}) };
+$('hits').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const x = hits[b.dataset.i]; $('hits').innerHTML = ''; $('q').value = ''; toggle(false); open({name:x.name, lat:x.latitude, lon:x.longitude, pref:x.admin1}) };
 $('saved').onclick = e => {
   const x = e.target.closest('[data-x]'), i = e.target.closest('[data-i]');
   if (x) { const [gone] = saved.splice(+x.dataset.x, 1); store.set('saved', saved); if (keyOf(gone) === keyOf(place)) open(saved[0]); else drawSaved() }
