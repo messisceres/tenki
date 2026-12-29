@@ -404,7 +404,8 @@ function makeDay(d){
   let max = pick(vpTemp(d, 'maxTemperature'), w.max), min = pick(vpTemp(d, 'minTemperature'), w.min);
   if (d === t && o && ok(o.max)) {
     max = Math.max(o.max, max ?? -99);
-    min = Math.min(o.min, ...points.filter(p => p[0] > Date.now() && p[0] <= at(d, 23)).map(p => p[1]));
+    const fmin = hourNow() < 9 && ok(min) ? min : 99;                   // 朝までは予報の最低気温も考える
+    min = Math.min(o.min, fmin, ...points.filter(p => p[0] > Date.now() && p[0] <= at(d, 23)).map(p => p[1]));
   }
   return {txt:TELOP[code] || sub.txt, full:jmaShort(0, d, 'weathers')[0], max:pick(max, sub.max), min:pick(min, sub.min), pop:pops.length ? Math.max(...pops) : pick(w.pop, sub.pop), rel:w.rel, sub:!TELOP[code], tsub:!ok(max) || !ok(min)};
 }
