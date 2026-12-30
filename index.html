@@ -33,6 +33,11 @@ header{background:var(--top);color:#fff;padding:4px 0 12px}
 .cmp b{font-size:18px}
 #msg{background:#ffe08a;color:#3b2a00;padding:8px 14px;font-size:14px}
 #radar a{color:inherit}
+#alert{background:var(--sel);font-size:14px;padding-block:6px}
+#alert .in{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+#alert b{border-radius:6px;padding:2px 8px}
+#alert .l20{background:#ffe14d;color:#2b2300}#alert .l30{background:#d3222a;color:#fff}#alert .l40,#alert .l50{background:#8a1fa8;color:#fff}
+#alert a{color:var(--lo);margin-left:auto}
 #panel{background:var(--sel);padding-block:10px}
 #panel form{display:flex;gap:8px}
 #q{flex:1;height:44px;font-size:16px;padding:0 12px;border:1px solid var(--sub);border-radius:8px;background:var(--bg)}
@@ -87,6 +92,7 @@ footer a{color:inherit}
   <div id="now">読み込み中です。</div>
 </div></header>
 <div id="msg" role="status" hidden></div>
+<div id="alert" role="status" hidden></div>
 <section id="panel" hidden><div class="in">
   <form id="find"><input id="q" aria-label="地名" placeholder="地名（例：新宿、横浜）" autocomplete="off"><button class="btn">検索</button></form>
   <div id="hits"></div>
@@ -112,7 +118,7 @@ footer a{color:inherit}
     <div class="scroll" id="hours" tabindex="0" aria-label="1時間ごとの天気"></div>
   </section>
 </main>
-<footer class="in sub"><span id="src"></span> 平年値は1991〜2020年の平均、去年の値は同じ観測所の同じ日付の実測値（いずれも気象庁）です。出典：<a href="https://www.jma.go.jp/jma/index.html">気象庁ホームページ</a>（加工して作成）、国土地理院、<a href="https://open-meteo.com/">Open-Meteo.com</a>（CC BY 4.0）</footer>
+<footer class="in sub"><span id="src"></span> 警報・地震の表示は、ページを開いたときや更新したときの情報で、速報ではありません。平年値は1991〜2020年の平均、去年の値は同じ観測所の同じ日付の実測値（いずれも気象庁）です。出典：<a href="https://www.jma.go.jp/jma/index.html">気象庁ホームページ</a>（加工して作成）、国土地理院、<a href="https://open-meteo.com/">Open-Meteo.com</a>（CC BY 4.0）</footer>
 
 <script>
 {
@@ -198,7 +204,7 @@ function getOM(p){
 }
 // 地点から、最寄りの観測所と気象庁の予報区を決める（一度決めたら端末に保存）
 async function resolve(p, elev){
-  const hit = store.get('spot.' + keyOf(p), null); if (hit) return hit;
+  const hit = store.get('spot2.' + keyOf(p), null); if (hit) return hit;
   const [tab, area, week, gsi] = await Promise.all([
     getJSON(JMA + 'amedas/const/amedastable.json'), getJSON(JMA + 'common/const/area.json'), getJSON(JMA + 'forecast/const/week_area.json'),
     soft(getJSON(`https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat=${p.lat}&lon=${p.lon}`))]);
@@ -215,6 +221,7 @@ async function resolve(p, elev){
   if (muni) {
     const m = String(muni).padStart(5, '0'), list = Object.keys(area.class20s).filter(k => k.slice(0, 2) === m.slice(0, 2) && k.slice(0, 5) <= m).sort();
     const top = list.at(-1)?.slice(0, 5), c20 = list.find(k => k.slice(0, 5) === top);   // 政令市の区は市の予報区へ
+    if (c20) spot.c20s = list.filter(k => k.slice(0, 5) === top);          // 南北などに分かれた市は、全部の区分を見る
     if (c20) spot.c10 = area.class15s[area.class20s[c20].parent].parent;
   }
   const exact = !!spot.c10;
@@ -232,7 +239,7 @@ async function resolve(p, elev){
     spot.weekKm = {};
     for (const w of week[spot.office] || []) spot.weekKm[w.amedas] = tab[w.amedas] ? Math.round(km(p.lat, p.lon, ...pos(tab[w.amedas]))) : 999;
   }
-  if (exact) store.set('spot.' + keyOf(p), spot);                     // 代用のときは保存せず、次回また正式に判定する
+  if (exact) store.set('spot2.' + keyOf(p), spot);                     // 代用のときは保存せず、次回また正式に判定する
   return spot;
 }
 // 平年値（1991〜2020年の平均）。観測所と月ごとに一度だけ取得して端末に保存
@@ -322,6 +329,73 @@ function reader(st){
     return o;
   };
 }
+// ---- 警報・注意報、地震、津波（気象庁） ----
+// 2026年5月に始まった新しい体系のコード。[名称, 段階]（20=注意報 30=警報 40=危険警報 50=特別警報）
+const WARN = Object.fromEntries('33レベル5大雨特別警報50,43レベル4大雨危険警報40,03レベル3大雨警報30,10レベル2大雨注意報20,39レベル5土砂災害特別警報50,49レベル4土砂災害危険警報40,09レベル3土砂災害警報30,29レベル2土砂災害注意報20,38レベル5高潮特別警報50,48レベル4高潮危険警報40,08レベル3高潮警報30,19レベル2高潮注意報20,35暴風特別警報50,05暴風警報30,15強風注意報20,32暴風雪特別警報50,02暴風雪警報30,13風雪注意報20,36大雪特別警報50,06大雪警報30,12大雪注意報20,37波浪特別警報50,07波浪警報30,16波浪注意報20,14雷注意報20,17融雪注意報20,20濃霧注意報20,21乾燥注意報20,22なだれ注意報20,23低温注意報20,24霜注意報20,25着氷注意報20,26着雪注意報20'.split(',').map(x => [x.slice(0, 2), [x.slice(2, -2), +x.slice(-2)]]));
+const FLOOD = {5:['レベル5氾濫特別警報', 50], 4:['レベル4氾濫危険警報', 40], 3:['レベル3氾濫警報', 30], 2:['レベル2氾濫注意報', 20]};
+const SHINDO = x => x.replace('-', '弱').replace('+', '強');
+// 地震の市区町村コードが、選んだ地点と同じ市か（政令市は区ごとに発表される）
+function sameCity(c, k){
+  const a = +c.slice(0, 5), b = +k.slice(0, 5);
+  if (a === b) return true;
+  return k.slice(0, 2) !== '13' && k[2] === '1' && b % 10 === 0 && a > b && a < b + (b % 100 === 0 ? 30 : 20);
+}
+async function getAlerts(spot){
+  const W = JMA + 'warning/data/r8/', now = Date.now(), out = {at:now, ok:false, qok:false, items:[], quakes:[], tsunami:null, note:null};
+  const off = ['014030', '460040'].includes(spot.c10) ? spot.c10 : spot.office;
+  const [time, w, f, q, t] = await Promise.all([soft(getJSON(W + 'map_time.json')), off ? soft(getJSON(W + off + '.json')) : null, soft(getJSON(JMA + 'flood/data/r8/flood_xml.json')), soft(getJSON(JMA + 'quake/data/list.json')), soft(getJSON(JMA + 'tsunami/data/list.json'))]);
+  try {
+    // 全国の更新が2日以上ないときは、配信の形が変わったとみなして「なし」と表示しない
+    if (spot.c20s && time && w && f && now - Date.parse(time.latestControlDatetime) < 2 * 864e5) {
+      const got = new Map(); let seen = false;
+      for (const b of w) for (const a of b.warning?.class20Items || []) if (spot.c20s.includes(a.areaCode)) {
+        seen = true;
+        for (const k of a.kinds || []) if (k.code && k.status !== '解除') { const x = WARN[k.code] || ['種類不明の警報等', 30]; got.set(x[0], x) }
+      }
+      for (const b of f) if (b.item && b.item.status !== '解除' && (b.class20Codes || []).some(c => spot.c20s.includes(c))) { const x = FLOOD[String(b.item.code)[0]] || ['種類不明の氾濫情報', 30]; got.set(x[0], x) }
+      out.ok = seen; out.items = [...got.values()].sort((a, b) => b[1] - a[1]);
+    }
+  } catch { out.ok = false }
+  try {
+    if (q && t && spot.c20s) {
+      const gone = new Set(q.filter(x => x.ift === '取消').map(x => x.eid)), done = new Set(), pref = spot.c20s[0].slice(0, 2);
+      for (const x of q) {
+        const age = now - Date.parse(x.at);
+        if (/臨時情報|後発地震注意情報/.test(x.ttl) && x.ift !== '取消' && age < 7 * 864e5 && !out.note) out.note = `${x.ttl}（${md(x.rdt.slice(0, 10))}発表）`;
+        if (!x.maxi || age > 864e5 || gone.has(x.eid) || done.has(x.eid)) continue;
+        const p = (x.int || []).find(i => i.code === pref);
+        if (p && !p.city?.length) { if (!q.some(y => y.eid === x.eid && y.int?.some(i => i.city?.length))) { out.quakes.push({at:x.at, s:p.maxi, pref:true}); done.add(x.eid) } continue }
+        const m = (p?.city || []).filter(c => spot.c20s.some(k => sameCity(c.code, k))).map(c => c.maxi).sort().at(-1);
+        done.add(x.eid);
+        if (m) out.quakes.push({at:x.at, s:m, name:x.anm});
+      }
+      const last = new Map();
+      for (const x of t) if (now - Date.parse(x.rdt) < 3 * 864e5 && (!last.has(x.eid) || last.get(x.eid).ctt < x.ctt)) last.set(x.eid, x);
+      const kinds = [...last.values()].filter(x => x.ift !== '取消').flatMap(x => (x.kind || []).map(k => k.kind)).filter(k => !/解除/.test(k));
+      out.tsunami = ['大津波警報', '津波警報', '津波注意報'].find(n => kinds.some(k => k.startsWith(n))) || null;
+      out.qok = true;
+    }
+  } catch { out.qok = false }
+  return out;
+}
+function drawAlerts(){
+  const a = data.al, s = data.spot, box = $('alert');
+  box.hidden = !s; if (!s) return;
+  const link = `https://www.jma.go.jp/bosai/warning/${s.c20s ? `#area_type=class20s&area_code=${s.c20s[0]}` : ''}`;
+  const old = a && Date.now() - a.at > 36e5 ? `（${md(jst(a.at).slice(0, 10))} ${jst(a.at).slice(11, 16)}時点）` : '';
+  const out = [];
+  if (a?.tsunami) out.push(`<b class="l${a.tsunami === '津波注意報' ? 20 : a.tsunami === '津波警報' ? 30 : 50}">${a.tsunami}</b><span>国内の沿岸に発表中です。<a style="margin:0" href="https://www.jma.go.jp/bosai/map.html#contents=tsunami">対象の海岸を確認</a></span>`);
+  if (!a?.ok) out.push('<span>警報・注意報：確認できませんでした。気象庁のページをご覧ください。</span>');
+  else if (a.items.length) out.push(...a.items.map(x => `<b class="l${x[1]}">${esc(x[0])}</b>`));
+  else out.push('<span>警報・注意報：なし</span>');
+  if (!a?.qok) out.push('<span>地震：確認できませんでした。</span>');
+  else {
+    const q = a.quakes.filter(x => Date.now() - Date.parse(x.at) < 864e5);
+    out.push(q.length ? `<span>地震：${q.slice(0, 3).map(x => `${rel(x.at.slice(0, 10)) || ''}${x.at.slice(11, 16)} <strong>${x.pref ? '都道府県内で最大' : ''}震度${esc(SHINDO(x.s))}</strong>${x.name ? `（震源 ${esc(x.name)}）` : ''}`).join('、')}${q.length > 3 ? `、ほか${q.length - 3}回` : ''}</span>` : '<span>地震：24時間以内に震度1以上なし</span>');
+    if (a.note) out.push(`<span>${esc(a.note)}</span>`);
+  }
+  box.innerHTML = `<div class="in">${old}${out.join('')}<a href="${link}">気象庁で見る</a></div>`;
+}
 async function load(){
   const me = ++job, p = place, live = () => me === job;
   $('reload').textContent = '取得中';
@@ -334,10 +408,12 @@ async function load(){
       const recent = [0, -1, -2, -3].map(i => shift(t, i)), rest = [];
       for (let i = PAST_SHORT + 2; i <= PAST + 1; i++) rest.push(shift(t, -i));
       const ds = [...Array(PAST + FUTURE).keys()].map(i => shift(t, i - PAST)), uniq = f => [...new Set(ds.map(f))];
+      const alJob = getAlerts(spot);
       const nmlJob = soft(normals(spot, uniq(d => d.slice(5, 7)))), lyJob = nmlJob.then(() => soft(lastYear(spot, uniq(d => lyDate(d).slice(0, 7)))));
       [n.fc, n.vp] = await Promise.all([
         spot.office ? soft(getJSON(`${JMA}forecast/data/forecast/${spot.office}.json`)) : null,
         spot.c10 ? soft(getJSON(`${JMA}jmatile/data/wdist/VPFD/${spot.c10}.json`)) : null, get(recent)]);
+      n.al = await alJob;
       if (!live()) return;
       if (om || n.fc || n.obs[t]) { show(n); n.nml = await nmlJob || n.nml; n.ly = await lyJob || n.ly; await get(rest); if (!live()) return }
     }
@@ -361,7 +437,7 @@ function open(p){
   data = c?.data || null; fetched = c?.fetched || 0; sel = null;
   $('placeBtn').textContent = p.name + ' ▾';
   say(''); drawSaved();
-  if (data) render(); else { $('now').textContent = '読み込み中です。'; for (const i of ['stamp','days','ttl','key','full','chart','hours','src']) $(i).innerHTML = '' }
+  if (data) render(); else { $('now').textContent = '読み込み中です。'; for (const i of ['stamp','days','ttl','key','full','chart','hours','src']) $(i).innerHTML = ''; $('alert').hidden = true }
   load();
 }
 
@@ -447,7 +523,7 @@ function render(){
   $('now').innerHTML = `<div class="cur">${icon(x.txt, 52, x.night)}<b>${f1(T)}°</b><small>${esc(now)}<br>${n ? n.time + ' 観測' : '推定値'}／昨日の${hr}時は ${f1(HOUR(y, hr).t)}°</small></div><div class="cmp"><i></i><small>今日</small><small>昨日比</small><small>去年比</small><small>平年比</small>${row('最高', 'max')}${row('最低', 'min')}</div>`;
   const far = [...Array(FUTURE).keys()].some(i => DAY(shift(t, i)).tsub);
   $('src').innerHTML = s ? `実測：気象庁「${esc(s.stName)}」観測所（${s.stKm ? `約${s.stKm}km` : '1km未満'}）。予報：${s.areaName ? `気象庁「${esc(s.areaName)}」${s.guess ? '（国土地理院の地点判定が使えないため、最も近い代表地点の区域で代用中）' : ''}` : 'Open-Meteo'}。過去の天気の言葉は、実測の降水量と日照時間などから判定しています。1時間ごとの予報のうち、降水量と湿度、「補助」の列（実測の欠けた時刻を含む）はOpen-Meteoの計算値、3時間おきの気温の間は補間値です。${far ? '気象庁の代表地点が遠いか発表がない日の気温も、Open-Meteoの値です（※印）。' : ''}` : '';
-  drawDays(); drawHours();
+  drawAlerts(); drawDays(); drawHours();
 }
 function drawDays(){
   const t = today(), n = all ? PAST : PAST_SHORT, out = [], mode = store.get('cmp', 'day'), base = {nml:NML, ly:LY}[mode] || (d => DAY(shift(d, -1)));
