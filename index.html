@@ -405,7 +405,7 @@ async function load(){
   try {
     const om = await soft(getOM(p)); if (!live()) return;
     const spot = await soft(resolve(p, om?.elevation)); if (!live()) return;
-    const t = today(), n = {om, spot, obs:{}, fc:null, vp:null, nml:data?.nml || null, ly:data?.ly || null};
+    const t = today(), n = {om:om || (data && fetched > Date.now() - 12 * 36e5 ? data.om : null), spot, obs:{}, fc:null, vp:null, nml:data?.nml || null, ly:data?.ly || null};
     if (spot) {
       const day = reader(spot.st), get = async ds => { const x = await Promise.all(ds.map(day)); ds.forEach((d, i) => { if (x[i]) n.obs[d] = x[i] }) };
       const recent = [0, -1, -2, -3].map(i => shift(t, i)), rest = [];
@@ -460,19 +460,28 @@ function jmaWeek(d){
 }
 const vpTemp = (d, k) => { const s = data.vp?.pointTimeSeries; return s ? num(s.timeDefines.flatMap((x, i) => sameDay(x.dateTime, d) ? [s[k][i]] : []).find(ok)) : null };
 
+// 雪か雨かは気温で判定する（気象庁の観測値に雨雪の別がないため）
+const wetWord = (t, c) => t < 0 || (snowy(c) && t < 3) ? '雪' : t < 2 ? '雪か雨' : '雨';
+const isDay = (d, h) => omH(d, h)('is_day') ?? (h >= 7 && h <= 16 ? 1 : 0);
+function dayLength(d){                                                  // 昼の長さ（時間）。補助データがなければ緯度と日付から計算
+  const x = omD(d)('daylight_duration'); if (ok(x)) return x / 3600;
+  const n = (Date.parse(d + 'T00:00Z') - Date.parse(d.slice(0, 4) + '-01-01T00:00Z')) / 864e5 + 1, rad = Math.PI / 180;
+  const dec = -23.44 * rad * Math.cos(2 * Math.PI * (n + 10) / 365);
+  return Math.acos(-Math.tan(place.lat * rad) * Math.tan(dec)) * 24 / Math.PI;
+}
 function obsText(d, h, o){
-  const m = omH(d, h), c = m('weather_code');
-  if (o[1] > 0) return snowy(c) && o[0] < 3 ? '雪' : '雨';
-  if (ok(o[2]) && m('is_day') === 1 && h > 0 && omH(d, h - 1)('is_day') === 1) return o[2] >= .6 ? '晴れ' : o[2] >= .2 ? '晴時々曇' : '曇り';
+  const c = omH(d, h)('weather_code');
+  if (o[1] > 0) return wetWord(o[0], c);
+  if (ok(o[2]) && isDay(d, h) === 1 && h > 0 && isDay(d, h - 1) === 1) return o[2] >= .6 ? '晴れ' : o[2] >= .2 ? '晴時々曇' : '曇り';
   return !ok(c) ? '' : c <= 1 ? '晴れ' : c === 2 ? '晴時々曇' : '曇り';
 }
 function pastText(d, o){
-  const sun = o.h.map(x => x?.[2]).filter(ok), len = omD(d)('daylight_duration') / 3600;
-  const wet = o.h.filter((x, h) => h >= 6 && h <= 21 && x?.[1] > 0).length, snow = o.h.some((x, h) => x && x[1] > 0 && obsText(d, h, x) === '雪');
-  const q = sun.length >= 20 && len ? sun.reduce((a, b) => a + b, 0) / len : null, c = omD(d)('weather_code');
-  const sky = q === null ? (c <= 1 ? '晴れ' : c === 2 ? '晴時々曇' : '曇り') : q >= .6 ? '晴れ' : q >= .25 ? '晴時々曇' : '曇り';
-  const w = snow ? '雪' : '雨';
-  return wet >= 8 ? w : wet ? `${sky[0]}一時${w}` : sky;
+  const noon = o.h.filter((x, h) => h >= 8 && h <= 16 && ok(x?.[2])).length, sun = o.h.map(x => x?.[2]).filter(ok);
+  const wet = o.h.filter((x, h) => h >= 6 && h <= 21 && x?.[1] > 0), words = o.h.map((x, h) => x && h >= 6 && h <= 21 && x[1] > 0 ? obsText(d, h, x) : null).filter(Boolean);
+  const q = noon >= 6 ? sun.reduce((a, b) => a + b, 0) / (dayLength(d) * noon / 9) : null, c = omD(d)('weather_code');
+  const sky = q !== null ? (q >= .6 ? '晴れ' : q >= .25 ? '晴時々曇' : '曇り') : !ok(c) ? '' : c <= 1 ? '晴れ' : c === 2 ? '晴時々曇' : '曇り';
+  const all = new Set(words), w = all.size === 1 ? words[0] : '雪か雨';
+  return wet.length >= 8 ? w : wet.length ? `${sky[0] || ''}一時${w}` : sky;
 }
 function DAY(d){ const k = 'd' + d; if (!memo.has(k)) memo.set(k, makeDay(d)); return memo.get(k) }
 function makeDay(d){
@@ -525,7 +534,7 @@ function render(){
   const now = [x.txt, ok(n?.hum) && `湿度${n.hum}%`, ok(n?.w) && `風${f1(n.w)}m/s`].filter(Boolean).join('・');
   $('now').innerHTML = `<div class="cur">${icon(x.txt, 52, x.night)}<b>${f1(T)}°</b><small>${esc(now)}<br>${n ? n.time + ' 観測' : '推定値'}／昨日の${hr}時は ${f1(HOUR(y, hr).t)}°</small></div><div class="cmp"><i></i><small>今日</small><small>昨日比</small><small>去年比</small><small>平年比</small>${row('最高', 'max')}${row('最低', 'min')}</div>`;
   const far = [...Array(FUTURE).keys()].some(i => DAY(shift(t, i)).tsub);
-  $('src').innerHTML = s ? `実測：気象庁「${esc(s.stName)}」観測所（${s.stKm ? `約${s.stKm}km` : '1km未満'}）。予報：${s.areaName ? `気象庁「${esc(s.areaName)}」${s.guess ? '（国土地理院の地点判定が使えないため、最も近い代表地点の区域で代用中）' : ''}` : 'Open-Meteo'}。過去の天気の言葉は、実測の降水量と日照時間などから判定しています。1時間ごとの予報のうち、降水量と湿度、「補助」の列（実測の欠けた時刻を含む）はOpen-Meteoの計算値、3時間おきの気温の間は補間値です。${far ? '気象庁の代表地点が遠いか発表がない日の気温も、Open-Meteoの値です（※印）。' : ''}` : '';
+  $('src').innerHTML = s ? `実測：気象庁「${esc(s.stName)}」観測所（${s.stKm ? `約${s.stKm}km` : '1km未満'}）。予報：${s.areaName ? `気象庁「${esc(s.areaName)}」${s.guess ? '（国土地理院の地点判定が使えないため、最も近い代表地点の区域で代用中）' : ''}` : 'Open-Meteo'}。過去の天気の言葉は、実測の降水量・日照時間・気温などから判定しています。1時間ごとの予報のうち、降水量と湿度、「補助」の列（実測の欠けた時刻を含む）はOpen-Meteoの計算値、3時間おきの気温の間は補間値です。${far ? '気象庁の代表地点が遠いか発表がない日の気温も、Open-Meteoの値です（※印）。' : ''}` : '';
   drawAlerts(); drawDays(); drawHours();
 }
 function drawDays(){
