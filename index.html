@@ -82,6 +82,9 @@ tbody th,thead th:first-child{position:sticky;left:0;background:var(--bg);min-wi
 td svg{margin:auto}
 tr+tr>*{border-top:1px solid var(--line)}
 .on{background:var(--sel)}
+.cut{border-left:2px solid var(--sub)}
+.date{text-align:left;font-weight:700;font-size:13px}
+.date span{position:sticky;left:90px;padding:0 8px;white-space:nowrap}
 footer{padding-bottom:20px}
 footer a{color:inherit}
 </style>
@@ -490,9 +493,9 @@ function makeHour(d, h){
   const m = omH(d, h), o = data.obs[d]?.h[h], ms = at(d, h), night = m('is_day') === 0;
   if (o && ok(o[0])) return {src:'実測', t:o[0], mm:o[1], w:o[3], hum:o[4], txt:obsText(d, h, o), night};
   const x = {src:'補助', t:m('temperature_2m'), mm:m('precipitation'), w:m('wind_speed_10m'), hum:m('relative_humidity_2m'), txt:WMO[m('weather_code')], pop:m('precipitation_probability'), night};
-  if (ms <= Date.now()) return {...x, pop:null};
+  if (ms <= Date.now() - 2 * 36e5) return {...x, pop:null};             // 直近で観測値がまだ届いていない時刻は、下の気象庁の予報で埋める
   const a = data.vp?.areaTimeSeries, i = a ? a.timeDefines.findIndex(q => { const s = Date.parse(q.dateTime); return ms >= s && ms < s + 3 * 36e5 }) : -1;
-  if (i < 0) return x;
+  if (i < 0) return ms <= Date.now() ? {...x, pop:null} : x;
   const ts = data.fc?.[0]?.timeSeries[1], pa = areaOf(ts, data.spot.c10), j = pa ? ts.timeDefines.findIndex(q => { const s = Date.parse(q); return ms >= s && ms < s + 6 * 36e5 }) : -1;
   return {...x, src:'予報', txt:a.weather[i], range:a.wind[i].range.replace(' ', '–'), t:between(ms) ?? x.t, pop:j < 0 ? x.pop : num(pa.pops[j])};
 }
@@ -539,41 +542,54 @@ function drawDays(){
   }
   $('days').innerHTML = out.join('');
 }
+// 表とグラフに出す時刻の並び。今日は「今の前後24時間」、ほかの日はその日の0〜23時
+function span(){
+  if (sel !== today()) return [...Array(24).keys()].map(h => [sel, h]);
+  const base = at(sel, hourNow());
+  return [...Array(49).keys()].map(i => { const x = jst(base + (i - 24) * 36e5); return [x.slice(0, 10), +x.slice(11, 13)] });
+}
 function drawHours(){
-  const d = sel, p = shift(d, -1), hs = [...Array(24).keys()], t = today(), hr = hourNow();
-  $('ttl').textContent = `${label(d)}の1時間ごと`;
-  $('key').innerHTML = `<b class="hi">━</b> ${label(d)}　<b>┅</b> ${label(p)}`;
+  const d = sel, p = shift(d, -1), t = today(), wide = d === t, hs = span(), now = wide ? 24 : -1;
+  $('ttl').textContent = wide ? '今の前後24時間' : `${label(d)}の1時間ごと`;
+  $('key').innerHTML = wide ? '<b class="hi">━</b> 気温　<b>┅</b> その前日の同じ時刻' : `<b class="hi">━</b> ${label(d)}　<b>┅</b> ${label(p)}`;
   const D1 = DAY(d), L1 = LY(d), refs = [DAY(p), L1, NML(d)];
   const line = (w, k) => `<tr><th>${w}</th><td><b>${f1(D1[k])}°</b></td>${refs.map(x => `<td>${f1(x[k])}° <b>${diff(D1[k], x[k], 1)}</b></td>`).join('')}</tr>`;
   const lyd = lyDate(d);
-  $('full').innerHTML = `<table><tr><th></th><td>この日</td><td>前日</td><td>去年</td><td>平年</td></tr>${line('最高', 'max')}${line('最低', 'min')}</table>${ok(L1.mm) ? `去年（${+lyd.slice(0, 4)}年${md(lyd)}）：${L1.txt ? esc(L1.txt) + '、' : ''}降水量${f1(L1.mm)}mm<br>` : ''}${D1.full ? `気象庁の予報文：${esc(D1.full)}` : ''}`;
+  $('full').innerHTML = `<table><tr><th></th><td>${wide ? '今日' : 'この日'}</td><td>前日</td><td>去年</td><td>平年</td></tr>${line('最高', 'max')}${line('最低', 'min')}</table>${ok(L1.mm) ? `去年（${+lyd.slice(0, 4)}年${md(lyd)}）：${L1.txt ? esc(L1.txt) + '、' : ''}降水量${f1(L1.mm)}mm<br>` : ''}${D1.full ? `気象庁の予報文：${esc(D1.full)}` : ''}`;
   drawChart();
-  const row = (n, f) => `<tr><th scope="row">${n}</th>${hs.map(h => `<td${d === t && h === hr ? ' class="on"' : ''}>${f(HOUR(d, h), h)}</td>`).join('')}</tr>`;
-  $('hours').innerHTML = `<table><thead><tr><th>時刻</th>${hs.map(h => `<th scope="col"${d === t && h === hr ? ' class="on"' : ''}>${h}時</th>`).join('')}</tr></thead><tbody>${
+  const cls = (i, h) => { const c = [i === now && 'on', i && h === 0 && 'cut'].filter(Boolean).join(' '); return c ? ` class="${c}"` : '' };
+  const row = (n, f) => `<tr><th scope="row">${n}</th>${hs.map(([x, h], i) => `<td${cls(i, h)}>${f(HOUR(x, h), h, x)}</td>`).join('')}</tr>`;
+  const days = [...new Set(hs.map(x => x[0]))];
+  const head = wide ? `<tr><th></th>${days.map((x, i) => `<th scope="colgroup" colspan="${hs.filter(y => y[0] === x).length}" class="date${i ? ' cut' : ''}"><span>${rel(x) || ''} ${md(x)}(${'日月火水木金土'[wd(x)]})</span></th>`).join('')}</tr>` : '';
+  $('hours').innerHTML = `<table><thead>${head}<tr><th>時刻</th>${hs.map(([, h], i) => `<th scope="col"${cls(i, h)}>${h}時</th>`).join('')}</tr></thead><tbody>${
     row('種類', x => `<span class="sub">${x.src}</span>`)}${
     row('天気', x => icon(x.txt, 24, x.night))}${
     row('気温 °C', x => `<b>${x.src === '実測' ? f1(x.t) : r(x.t)}</b>`)}${
-    row('前日差', (x, h) => diff(x.t, HOUR(p, h).t))}${
+    row('前日差', (x, h, e) => diff(x.t, HOUR(shift(e, -1), h).t))}${
     row('降水確率 %', x => r(x.pop))}${
     row('降水量 mm', x => x.mm === 0 ? '0' : f1(x.mm))}${
     row('風 m/s', x => x.range || r(x.w))}${
     row('湿度 %', x => r(x.hum))}</tbody></table>`;
-  $('hours').scrollLeft = d === t ? Math.max(0, hr - 1) * 42 : 0;
+  $('hours').scrollLeft = wide ? 23 * 42 : 0;                          // 今の1時間前が左端に来る位置から見せる
 }
 function drawChart(){
   const s = $('chart'), W = s.clientWidth, Hh = 180;
   if (!data || !sel || !W) return;
-  const g = d => [...Array(24).keys()].map(h => HOUR(d, h).t);
-  const A = g(sel), B = g(shift(sel, -1)), v = [...A, ...B].filter(ok);
+  const hs = span(), n = hs.length, wide = n > 24;
+  const A = hs.map(([d, h]) => HOUR(d, h).t), B = hs.map(([d, h]) => HOUR(shift(d, -1), h).t), v = [...A, ...B].filter(ok);
   if (!v.length) { s.innerHTML = ''; return }
-  let lo = Math.floor(Math.min(...v) - 1), hi = Math.ceil(Math.max(...v) + 1);
+  const lo = Math.floor(Math.min(...v) - 1), hi = Math.ceil(Math.max(...v) + 1);
   const step = hi - lo > 14 ? 5 : hi - lo > 6 ? 2 : 1;
-  const X = h => 30 + h * (W - 44) / 23, Y = x => 14 + (hi - x) * (Hh - 38) / (hi - lo);
-  const line = q => { let pen = 'M'; return q.map((x, h) => { if (!ok(x)) { pen = 'M'; return '' } const z = `${pen}${X(h).toFixed(1)} ${Y(x).toFixed(1)}`; pen = 'L'; return z }).join('') };
+  const X = i => 30 + i * (W - 44) / (n - 1), Y = x => 14 + (hi - x) * (Hh - 38) / (hi - lo);
+  const line = q => { let pen = 'M'; return q.map((x, i) => { if (!ok(x)) { pen = 'M'; return '' } const z = `${pen}${X(i).toFixed(1)} ${Y(x).toFixed(1)}`; pen = 'L'; return z }).join('') };
   let o = '';
   for (let x = Math.ceil(lo / step) * step; x <= hi; x += step) o += `<path d="M30 ${Y(x)}H${W - 14}" stroke="var(--line)"/><text x="24" y="${Y(x) + 4}" text-anchor="end">${x}</text>`;
-  for (let h = 0; h < 24; h += 3) o += `<text x="${X(h)}" y="${Hh - 4}" text-anchor="middle">${h}時</text>`;
-  if (sel === today()) { const n = jst(), x = X(Math.min(23, +n.slice(11, 13) + n.slice(14, 16) / 60)); o += `<path d="M${x} 12V${Hh - 22}" stroke="var(--sub)"/><text x="${x}" y="10" text-anchor="middle">今</text>` }
+  const every = wide ? (W < 480 ? 12 : 6) : 3;
+  hs.forEach(([d, h], i) => {
+    if (wide && h === 0) o += `<path d="M${X(i)} 14V${Hh - 22}" stroke="var(--sub)" stroke-width=".7"/>`;
+    if (h % every === 0) o += `<text x="${Math.max(38, Math.min(W - 24, X(i)))}" y="${Hh - 4}" text-anchor="middle">${wide && h === 0 ? md(d) : h + '時'}</text>`;
+  });
+  if (wide) { const x = X(24 + +jst().slice(14, 16) / 60); o += `<path d="M${x} 12V${Hh - 22}" stroke="var(--lo)" stroke-width="2"/><text x="${x}" y="10" text-anchor="middle">今</text>` }
   o += `<path d="${line(B)}" fill="none" stroke="var(--sub)" stroke-width="2" stroke-dasharray="5 4"/><path d="${line(A)}" fill="none" stroke="var(--hi)" stroke-width="3" stroke-linejoin="round"/>`;
   s.innerHTML = o;
 }
