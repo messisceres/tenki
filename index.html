@@ -609,16 +609,41 @@ function drawSaved(){
 }
 function toggle(on){ $('panel').hidden = !on; $('placeBtn').setAttribute('aria-expanded', on); if (on) $('q').focus() }
 let hits = [];
+// 「福井県今立郡池田町」を、県・郡・残りに分ける
+function splitAddr(t){
+  const [, pref = '', rest] = t.replace(/\s/g, '').match(/^(北海道|東京都|京都府|大阪府|.{2,3}県)?(.*)$/);
+  const gun = rest.match(/^[^市]{1,4}郡(?=[^市]*[町村])/)?.[0] || '';
+  return {pref, gun, name:rest.slice(gun.length)};
+}
+// 国土地理院の住所検索（市区町村・町名に強い）と、Open-Meteoの地名検索（駅や通称に強い）をまとめる
+function mergeHits(q, gsi, om){
+  const want = splitAddr(q), top = new Map(), rest = new Map();
+  if (want.name) for (const f of gsi) {
+    const x = splitAddr(f.properties.title), [lon, lat] = f.geometry.coordinates;
+    if (!x.pref || (want.pref && x.pref !== want.pref) || (want.gun && x.gun && x.gun !== want.gun)) continue;
+    const city = /[市区町村]$/.test(x.name) && !/市.+[町村]$/.test(x.name), same = x.name === want.name || (city && x.name.slice(0, -1) === want.name);
+    if (!same && !x.name.endsWith(want.name)) continue;
+    const to = city && same ? top : rest, id = x.pref + x.name;
+    if (!to.has(id) || x.gun) to.set(id, {name:x.name, sub:x.pref + x.gun, admin1:x.pref, latitude:lat, longitude:lon});
+  }
+  const first = [...top.values()].sort((a, b) => /[町村]$/.test(a.name) - /[町村]$/.test(b.name));
+  const near = (a, b) => a.admin1 === b.admin1 && (a.name.startsWith(b.name) || b.name.startsWith(a.name)) && km(a.latitude, a.longitude, b.latitude, b.longitude) < 10;
+  const mid = om.filter(x => !first.some(y => near(y, x)));
+  return [...first, ...mid, ...[...rest.values()].filter(x => !mid.some(y => near(x, y)))].slice(0, 15);
+}
 $('placeBtn').onclick = () => toggle($('panel').hidden);
 $('find').onsubmit = async e => {
   e.preventDefault();
   const q = $('q').value.trim(); if (!q) return;
   $('hits').textContent = '検索中です。';
   try {
-    const go = async n => (await getJSON('https://geocoding-api.open-meteo.com/v1/search?' + new URLSearchParams({name:n, count:8, language:'ja', countryCode:'JP', format:'json'}))).results || [];
-    hits = await go(q);
-    if (!hits.length && /.{2,}[都府県市区町村]$/.test(q)) hits = await go(q.slice(0, -1));
-    $('hits').innerHTML = hits.length ? hits.map((x, i) => `<button data-i="${i}">${esc(x.name)} <span class="sub">${esc([x.admin1, x.admin2, x.admin3].filter(Boolean).join(' '))}</span></button>`).join('') : '見つかりませんでした。別の書き方（市区町村名や駅名など）でお試しください。';
+    const om = async n => (await getJSON('https://geocoding-api.open-meteo.com/v1/search?' + new URLSearchParams({name:n, count:8, language:'ja', countryCode:'JP', format:'json'}))).results || [];
+    const [g, o] = await Promise.all([soft(getJSON('https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q.replace(/\s/g, '')))),
+      soft(om(q).then(r => r.length || !/.{2,}[都府県市区町村]$/.test(q) ? r : om(q.slice(0, -1))))]);
+    if (!g && !o) throw 0;
+    hits = mergeHits(q, g || [], o || []);
+    if (!hits.length && !(g && o)) throw 0;
+    $('hits').innerHTML = hits.length ? hits.map((x, i) => `<button data-i="${i}">${esc(x.name)} <span class="sub">${esc(x.sub ?? [x.admin1, x.admin2, x.admin3].filter(Boolean).join(' '))}</span></button>`).join('') : '見つかりませんでした。別の書き方（市区町村名や駅名など）でお試しください。';
   } catch { $('hits').textContent = '検索できませんでした。通信状態を確認してください。' }
 };
 $('hits').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const x = hits[b.dataset.i]; $('hits').innerHTML = ''; $('q').value = ''; toggle(false); open({name:x.name, lat:x.latitude, lon:x.longitude, pref:x.admin1}) };
